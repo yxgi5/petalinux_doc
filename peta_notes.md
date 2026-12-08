@@ -150,6 +150,10 @@ petalinux-config -c kernel
 petalinux-config -c rootfs
 ```
 
+## 刷新配置(存疑)
+
+config 改了，需要` petalinux-config --silentconfig` 让改动传播到构建系统
+
 ## 直接产生device-tree
 
 这样可以基于自动生成的 device-tree 去编辑 `project-spec/meta-user/recipes-bsp/device-tree`
@@ -1134,7 +1138,22 @@ Offset exceeds device limit
 
 ## 总结
 
-打包命令 会产生 `petalinux/images/linux/bootgen.bif` 文件, 核对其中偏移量
+打包命令 会产生 `petalinux/images/linux/bootgen.bif` 文件, 核对其中偏移量, 一般不用修改
+
+```
+the_ROM_image:
+{
+	[bootloader, destination_cpu=a53-0] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/zynqmp_fsbl.elf
+	[pmufw_image] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/pmufw.elf
+	[destination_cpu=a53-0, exception_level=el-3, trustzone] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/bl31.elf
+	[destination_cpu=a53-0, load=0x00100000] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/system.dtb
+	[destination_cpu=a53-0, exception_level=el-2] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/u-boot.elf
+	[destination_cpu=a53-0, offset=0x1b0000, partition_owner=uboot] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/image.ub
+	[destination_cpu=a53-0, offset=0x3E80000, partition_owner=uboot] /home/andy/workdir/zirui/04_hdmi_tx/mini_peta/petalinux/images/linux/boot.scr
+}
+```
+
+
 
 一般需要修改project-spec/configs/config里这几个
 ```bash
@@ -17104,6 +17123,8 @@ unset LD_LIBRARY_PATH
 
 10. rules, context本地化
 
+11. 所有命令都加短超时、分步出结果
+
 vscode codebuddy插件怎么实现无人值守，就是不要一直让我点允许命令执行之类的
 /home/andy/.config/Code/User/settings.json
 ```
@@ -18323,13 +18344,21 @@ OSD_FORCE_ALARM=1 强制显示报警区
 OSD_AUTO_LIGHT_TARGET=1 测试自动亮度模式的亮度值下发
 OSD_FAKE_HANDLE_TEMP=1 验证有 NTC 分支的真实数值渲染
 OSD_KEY_SOCK=/tmp/osd_key.sock
+OSD_SECBOOT_ENFORCE=1, 
+
+
 
 PLVIDEO_NO_SDI=1
 kill $(ps -eo pid,args | awk '$2=="./osd_menu"{print $1}'); sleep 2; rm -f /var/lock/LCK..*; cd /run/media/mmcblk0p1 && (PLVIDEO_NO_SDI=1 nohup ./osd_menu > /tmp/osd.log 2>&1 &)
-
+OSD_AE_LIGHT_SMALL=1, 抬光那条路在小灯上是死的：慢环本来最值钱的是 P4a（偏暗+增益偏高时抬光换增益降噪），100% 起步让它在小灯上没法干。要双向，得先把产品规则的初值从 100% 挪到 90% 左右。
 
 
 export SSHPASS=root && H="sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.1.100" && $H 'cd /run/media/mmcblk0p1; kill $(ps -eo pid,args | awk "\$2==\"./osd_menu\"{print \$1}") 2>/dev/null; sleep 3; ./eepdump set board --big-light=1 --pump=1 --confirm 2>&1 | grep -E "完成" | tail -1; ./eepdump set hand --type=0 --flags=0x07 --confirm 2>&1 | grep -E "完成" | tail -1; ./eepdump info board 2>&1 | grep capability | head -1; OSD_KEY_SOCK=/tmp/osd_key.sock OSD_LIGHT_SRC_LIMIT=1 nohup ./osd_menu > /tmp/osd.log 2>&1 & sleep 10; echo "进程=$(pgrep -f "^\./osd_menu" | wc -l)"; grep "允许的光源" /tmp/osd.log | tail -1; grep "status frame sent" /tmp/osd.log | tail -1' 2>&1 | grep -v xauth
+
+
+export SSHPASS=root; echo "=== 正例: 好签名 + ENFORCE=1 (应正常启动) ==="; sshpass -p root ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.1.100 'cd /run/media/mmcblk0p1; OSD_SECBOOT_SELFTEST=verify OSD_SECBOOT_MANIFEST=/run/media/mmcblk0p1/board_manifest.bin OSD_SECBOOT_SIG=/run/media/mmcblk0p1/board_manifest.sig OSD_SECBOOT_ENFORCE=1 nohup ./osd_menu > /tmp/osd_pos.log 2>&1 & sleep 12; echo "--- 进程数(应为1) ---"; ps -eo pid,args | awk "\$2==\"./osd_menu\"" | wc -l; echo "--- 日志 ---"; grep -a secboot /tmp/osd_pos.log | head -8' 2>&1 | grep -v xauth
+
+export SSHPASS=root; echo "=== 负例: 坏签名 + ENFORCE=1 (应拒绝启动) ==="; sshpass -p root ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.1.100 'cd /run/media/mmcblk0p1; OSD_SECBOOT_SELFTEST=verify OSD_SECBOOT_MANIFEST=/run/media/mmcblk0p1/board_manifest.bin OSD_SECBOOT_SIG=/run/media/mmcblk0p1/board_manifest_bad.sig OSD_SECBOOT_ENFORCE=1 nohup ./osd_menu > /tmp/osd_neg.log 2>&1 & sleep 10; echo "--- 进程数(应为0) ---"; ps -eo pid,args | awk "\$2==\"./osd_menu\"" | wc -l; echo "--- 日志 ---"; grep -a secboot /tmp/osd_neg.log | head -10' 2>&1 | grep -v xauth
 ```
 
 
@@ -18340,6 +18369,14 @@ export SSHPASS=root && H="sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnow
 ./eepdump settime board --sec=0 --reset --confirm 归零
 
 export SSHPASS=a && sshpass -p a ssh -o StrictHostKeyChecking=no root@192.168.1.100 'export PATH=$PATH:/sbin:/usr/sbin; nohup sh -c "end=\$(( \$(date +%s) + 60 )); while [ \$(date +%s) -lt \$end ]; do devmem 0xA0090000 32 0x00000002; sleep 0.02; done" > /tmp/freeze3.log 2>&1 & sleep 20; echo "=== 20s ==="; grep -a "stalled\|still stalled\|Cannot queue" /tmp/osd3.log | tail -5'
+```
+
+
+
+```
+systemctl stop trd-autostart
+cd /run/media/mmcblk0p1 && ./eepdump set board --big-light=1 --pump=1 --confirm
+systemctl start trd-autostart
 ```
 
 
@@ -18511,4 +18548,138 @@ for pw in a root; do echo "--- 试密码: $pw ---"; out=$(sshpass -p $pw ssh -o 
 
 export SSHPASS=root && H="sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.1.100" && $H 'cd /run/media/mmcblk0p1 && echo "=== 标定 capability ===" && ./eepdump set board --big-light=1 --pump=1 --confirm 2>&1 | tail -8 && echo "=== 清 100 秒残留 ===" && ./eepdump settime board --sec=0 --reset --confirm 2>&1 | tail -5 && echo "=== 复核 ===" && ./eepdump info board 2>&1 | grep -E "capability|累计|crcOk|有效性" | head -8' 2>&1 | grep -v xauth
 ```
+
+```
+export SSHPASS=root; SSHOPT="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"; cd /home/andy/workdir/zirui/20_uio_petalinux/app/osd_menu && sshpass -p root ssh $SSHOPT root@192.168.1.100 'kill $(ps -eo pid,args | awk "\$2==\"./osd_menu\"{print \$1}"); sleep 5' 2>/dev/null; sshpass -p root scp -O $SSHOPT build_arm64/bin/osd_menu root@192.168.1.100:/run/media/mmcblk0p1/osd_menu_new 2>/dev/null; sshpass -p root ssh $SSHOPT root@192.168.1.100 'cd /run/media/mmcblk0p1 && mv -f osd_menu_new osd_menu && (OSD_KEY_SOCK=/tmp/osd_key.sock OSD_HALL_SOCK=/tmp/osd_hall.sock OSD_SNAP_EVENTS="hallModePump,hallExit" OSD_SNAP_REGION="3100,1700,740,460" nohup ./osd_menu > /tmp/osd.log 2>&1 &) ; sleep 14; python3 -c " import socket,time def s(c,w=0.45): k=socket.socket(socket.AF_UNIX); k.connect(\"/tmp/osd_hall.sock\"); k.sendall((c+\"\n\").encode()); k.settimeout(1.0) try: k.recv(256) except Exception: pass k.close(); time.sleep(w) s(\"FAKE\",0.3); s(\"RESET\",0.3); s(\"KEY2 hold 2500\",2.5); s(\"KEY2 hold 2500\",2.5) s(\"RESET\",0.3); s(\"REAL\",0.2) "' 2>/dev/null; sshpass -p root ssh $SSHOPT root@192.168.1.100 'grep -a "\[snap\]" /tmp/osd.log | tail -6; ls -la /tmp/osd_snap/ | grep png' 2>/dev/null
+Run in Background
+
+```
+
+```
+cd /tmp && sshpass -p root ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.1.100 'nohup setsid systemctl poweroff >/tmp/pw.log 2>&1 & disown; echo "已发出关机指令"' 2>&1 | tail -2; echo "=== 观察断电/上电 ==="; DOWN=""; for i in $(seq 1 40); do sleep 2; if ping -c 1 -W 1 192.168.1.100 >/dev/null 2>&1; then if [ -n "$DOWN" ]; then echo "板子回来: 断电持续约 $(( (i*2) - DOWN )) 秒"; break; fi; else if [ -z "$DOWN" ]; then DOWN=$((i*2)); echo "第 ${DOWN} 秒: 板子无响应 (已断电)"; fi; fi; done; echo "--- 等待 SSH 就绪 ---"; for i in $(seq 1 30); do if timeout 3 bash -c 'cat < /dev/null > /dev/tcp/192.168.1.100/22' 2>/dev/null; then echo "SSH 端口已开 (第 $((i*3)) 秒)"; break; fi; sleep 3; done
+```
+
+
+
+```
+mkenvimage -s <env.txt> -o uboot.env
+```
+
+
+
+以后刷 p2 必须先确认 /proc/mounts 里没有 /lower，否则会写坏 squashfs
+
+Configure board eth0 and check network to host
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 3 'ifconfig eth0 192.168.1.100 netmask 255.255.255.0 up 2>&1' 'ifconfig eth0 2>&1 | head -6' 'ping -c 1 -W 2 192.168.1.10 2>&1 | head -3' 2>&1 | tail -25; echo '=== host IP ==='; ip addr show | grep -E 'inet 192.168' | head -5
+```
+
+板子的 eth0 已配 192.168.1.100，PC 是 192.168.1.110。启动 HTTP server 并用 wget 下载 squashfs 到内存。
+
+Start HTTP server to serve squashfs to board
+
+```
+cd /home/andy/workdir/zirui/20_uio_petalinux/sys/petalinux/images/linux && nohup python3 -m http.server 8123 --bind 192.168.1.110 > /tmp/httpsrv.log 2>&1 & echo $! > /tmp/httpsrv.pid; sleep 1; curl -sI http://192.168.1.110:8123/rootfs.squashfs | head -4
+```
+
+Download squashfs from PC to board via wget
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 90 'wget -O /rootfs_new.sq http://192.168.1.110:8123/rootfs.squashfs 2>&1 | tail -5; echo WGET_RC=$?' 2>&1 | tail -30
+```
+
+Verify downloaded squashfs integrity and p2 unmounted
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 5 'ls -l /rootfs_new.sq' 'dd if=/rootfs_new.sq bs=4 count=1 2>/dev/null | od -An -tc' 'cat /proc/mounts | grep -E "mmcblk0p2|/lower"' 2>&1 | tail -25
+```
+
+File is correct (72.3MB, magic hsqs) and p2 is not mounted. Now dd to p2.
+
+Write squashfs to unmounted p2 from initramfs shell
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 20 'dd if=/rootfs_new.sq of=/dev/mmcblk0p2 bs=1M 2>&1; echo DD_RC=$?' 'sync' 'dd if=/dev/mmcblk0p2 bs=4 count=1 2>/dev/null | od -An -tc' 2>&1 | tail -25
+```
+
+Written. Verify the squashfs on p2 can actually mount now (before rebooting).
+
+Verify squashfs on p2 mounts and contains the fix
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 6 'mount -t squashfs -o ro /dev/mmcblk0p2 /lower 2>&1 && echo SQ_OK || echo SQ_FAIL' 'ls /lower/etc/trd/autostart.sh 2>&1' 'grep -c "not found or empty" /lower/etc/trd/autostart.sh 2>&1' 2>&1 | tail -25
+```
+
+Unmount lower and reboot board
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 5 'umount /lower 2>&1 && echo UMOUNT_OK' 'sync' 2>&1 | tail -15; echo '=== now reboot ==='; python3 /tmp/serial_cmd.py /dev/ttyUSB0 3 '/sbin/reboot 2>&1 || echo b > /proc/sysrq-trigger' 2>&1 | tail -10
+```
+
+
+
+Force reboot via sysrq and verify full system
+
+```
+python3 /tmp/serial_cmd.py /dev/ttyUSB0 3 'echo b > /proc/sysrq-trigger' 2>&1 | tail -10; echo '=== waiting for boot ==='; export SSHPASS=root; OPT='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR'; for i in $(seq 1 60); do if sshpass -e ssh $OPT -o ConnectTimeout=2 root@192.168.1.100 'test -f /etc/hostname' >/dev/null 2>&1; then echo "SSH back after ~$i s"; break; fi; sleep 1; done; sshpass -e ssh $OPT root@192.168.1.100 'echo "=== uptime ==="; cat /proc/uptime; echo "=== autostart fix ==="; grep -n "not found or empty" /etc/trd/autostart.sh; echo "=== service ==="; systemctl is-active trd-autostart; echo "=== app ==="; pidof osd_menu; echo "=== failed ==="; systemctl --failed --no-pager | tail -3; echo "=== fs ==="; cat /proc/filesystems | grep -iE "ntfs|exfat"' 2>&1
+```
+
+
+
+清理临时 HTTP server。
+
+Clean up HTTP server and verify final state
+
+```
+kill $(cat /tmp/httpsrv.pid) 2>/dev/null || true; echo 'http server stopped'; cd /home/andy/workdir/zirui/20_uio_petalinux && echo '=== git status ==='; git -C sys status --short --branch; echo '=== board filesystem summary ==='; export SSHPASS=root; sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@192.168.1.100 'cat /proc/mounts | grep -E "overlay / |mmcblk0p[12]|/lower"' 2>&1
+```
+
+boot.scr 的源在 build 目录的 boot.cmd，由 PetaLinux 从模板生成。
+
+
+
+用 bitbake -e 验证 gdb 已从镜像安装列表剔除且 gdbserver 保留
+
+```
+cd /home/andy/workdir/zirui/20_uio_petalinux/sys/petalinux && unset LD_LIBRARY_PATH && source components/yocto/environment-setup-cortexa72-cortexa53-xilinx-linux >/dev/null 2>&1 && bitbake -e petalinux-image-minimal > /tmp/petalinux-image-minimal.env 2>/tmp/bitbake-e.err; echo "rc=$?"; echo "=== gdb in final IMAGE_INSTALL ==="; grep -E '^IMAGE_INSTALL=' /tmp/petalinux-image-minimal.env | tr ' ' '\n' | grep -E '^gdb' || echo "(none)"; echo "=== gdbserver ==="; grep -E '^IMAGE_INSTALL=' /tmp/petalinux-image-minimal.env | tr ' ' '\n' | grep -E '^gdbserver' || echo "(none)"; echo "=== bitbake stderr tail ==="; tail -5 /tmp/bitbake-e.err
+```
+
+定位 bitbake 可执行文件以验证配方改动
+
+```
+cd /home/andy/workdir/zirui/20_uio_petalinux/sys/petalinux && echo "=== bitbake locations ==="; find components/yocto -maxdepth 5 -name bitbake -o -name 'bitbake-*' 2>/dev/null | head -20; echo "=== PATH after env ==="; unset LD_LIBRARY_PATH; source components/yocto/environment-setup-cortexa72-cortexa53-xilinx-linux >/dev/null 2>&1; echo "$PATH" | tr ':' '\n' | grep -iE 'bitbake|yocto|openembedded' | head
+```
+
+```
+=== bitbake locations ===
+
+components/yocto/layers/core/bitbake
+components/yocto/layers/core/bitbake/bin/bitbake-prserv
+components/yocto/layers/core/bitbake/bin/bitbake-layers
+components/yocto/layers/core/bitbake/bin/bitbake
+components/yocto/layers/core/bitbake/bin/bitbake-getvar
+components/yocto/layers/core/bitbake/bin/bitbake-selftest
+components/yocto/layers/core/bitbake/bin/bitbake-diffsigs
+components/yocto/layers/core/bitbake/bin/bitbake-server
+components/yocto/layers/core/bitbake/bin/bitbake-worker
+components/yocto/layers/core/bitbake/bin/bitbake-dumpsig
+components/yocto/layers/core/bitbake/bin/bitbake-hashserv
+components/yocto/layers/core/bitbake/bin/bitbake-hashclient
+components/yocto/layers/core/bitbake/doc/bitbake-user-manual
+components/yocto/layers/core/scripts/bitbake-whatchanged
+components/yocto/layers/core/scripts/bitbake-prserv-tool
+```
+
+bitbake环境: 补齐 bitbake 工具路径后重新构建部署 U-Boot
+
+```
+cd /home/andy/workdir/zirui/20_uio_petalinux/sys/petalinux/build && unset LD_LIBRARY_PATH && source ../components/yocto/environment-setup-cortexa72-cortexa53-xilinx-linux >/dev/null 2>&1 && export PATH="$PWD/../components/yocto/layers/core/bitbake/bin:$PATH" && bitbake u-boot-xlnx -c deploy -f 2>&1 | tail -60
+```
+
+
+
+
+
+
 
